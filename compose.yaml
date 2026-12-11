@@ -5,13 +5,15 @@ x-app: &app
   depends_on:
     rabbitmq:
       condition: service_healthy
+    otel-collector:
+      condition: service_started
 
 x-app-environment: &app-environment
   AMQP_URL: amqp://lab5:lab5-local@rabbitmq:5672/%2F
 
 x-tracing-environment: &tracing-environment
   <<: *app-environment
-  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
   OTEL_BSP_SCHEDULE_DELAY: "1000"
 
 services:
@@ -35,6 +37,35 @@ services:
     image: jaegertracing/jaeger:2.23.0
     ports:
       - "127.0.0.1:${JAEGER_UI_PORT:-16686}:16686"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    depends_on:
+      - jaeger
+    volumes:
+      - ./monitoring/collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    depends_on:
+      - otel-collector
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:12.3.11
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-lab5-local}
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./monitoring/grafana/datasource.yaml:/etc/grafana/provisioning/datasources/prometheus.yaml:ro
+      - grafana-data:/var/lib/grafana
 
   gateway:
     <<: *app
@@ -95,3 +126,5 @@ volumes:
   rabbitmq-data:
   requests-data:
   equipment-data:
+  prometheus-data:
+  grafana-data:

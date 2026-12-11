@@ -1,0 +1,31 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+connectors:
+  span_metrics:
+    namespace: traces.span.metrics
+    histogram:
+      unit: ms
+    dimensions:
+      - name: http.route
+      - name: http.request.method
+      - name: http.response.status_code
+    metrics_flush_interval: 5s
+
+exporters:
+  otlp_http/jaeger:
+    endpoint: http://jaeger:4318
+  prometheus:
+    endpoint: 0.0.0.0:8889
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_http/jaeger, span_metrics]
+    metrics:
+      receivers: [span_metrics]
+      exporters: [prometheus]

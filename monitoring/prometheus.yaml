@@ -1,0 +1,21 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: span-metrics
+    static_configs:
+      - targets: ["otel-collector:8889"]
+    # Шаблон OpenTelemetry APM использует прежние имена меток
+    metric_relabel_configs:
+      - source_labels: [http_request_method]
+        regex: "(.+)"
+        target_label: http_method
+      - source_labels: [http_response_status_code]
+        regex: "(.+)"
+        target_label: http_status_code
+      - action: labeldrop
+        regex: "http_(request_method|response_status_code)"
+      - source_labels: [span_kind]
+        regex: "(INTERNAL|SERVER|CLIENT|PRODUCER|CONSUMER|UNSPECIFIED)"
+        target_label: span_kind
+        replacement: "SPAN_KIND_${1}"
