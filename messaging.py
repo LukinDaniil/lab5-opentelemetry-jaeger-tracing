@@ -5,6 +5,7 @@ from uuid import UUID
 import pika
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind, StatusCode
+from pika.adapters.utils.connection_workflow import AMQPConnectorStackTimeout
 from pika.exceptions import UnroutableError
 
 from tracing import TRACE_CONTEXT
@@ -74,7 +75,11 @@ def connect():
     parameters.socket_timeout = 3
     parameters.stack_timeout = 5
     parameters.blocked_connection_timeout = 5
-    return pika.BlockingConnection(parameters)
+    try:
+        return pika.BlockingConnection(parameters)
+    except AMQPConnectorStackTimeout as error:
+        # Тайм-аут согласования AMQP не входит в иерархию AMQPError
+        raise TimeoutError("Не удалось вовремя установить соединение с RabbitMQ") from error
 
 
 def prepare_publisher(channel, queue):
