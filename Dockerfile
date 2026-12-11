@@ -6,7 +6,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
-COPY gateway.py requests_service.py equipment_service.py equipment_catalog.py messaging.py ./
+COPY gateway.py requests_service.py equipment_service.py equipment_catalog.py messaging.py tracing.py ./
 
 FROM base AS client
 COPY generated/equipment_client.py .

@@ -2,6 +2,7 @@ import os
 import sqlite3
 from contextlib import closing
 
+from opentelemetry import trace
 from pika.exceptions import UnroutableError
 
 from equipment_catalog import find_equipment, get_equipment, initialize_catalog, list_equipment
@@ -17,12 +18,16 @@ from messaging import (
     register_request_consumer,
     text_field,
 )
+from tracing import run_service
+
+
+TRACER = trace.get_tracer(__name__)
 
 
 def send_result(channel, result, properties):
     if properties.reply_to:
         try:
-            publish(channel, properties.reply_to, result, correlation_id=properties.correlation_id)
+            publish(channel, properties.reply_to, result, correlation_id=properties.correlation_id, is_reply=True)
             return
         except UnroutableError:
             # Временная очередь клиента может исчезнуть до окончания обработки
@@ -73,7 +78,14 @@ def main():
             prepare_publisher(channel, EQUIPMENT_RESULTS_QUEUE)
 
             def search(request):
-                return find_equipment(database, request)
+                with TRACER.start_as_current_span(
+                    "select equipment", attributes={"db.system.name": "sqlite"}
+                ) as span:
+                    result = find_equipment(database, request)
+                    span.set_attribute("app.result.status", result["status"])
+                    if "equipment_id" in result:
+                        span.set_attribute("app.equipment.id", result["equipment_id"])
+                    return result
 
             def respond(result, properties):
                 send_result(channel, result, properties)
@@ -88,4 +100,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run_service("equipment", main)

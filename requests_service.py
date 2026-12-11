@@ -2,6 +2,8 @@ import os
 import sqlite3
 from contextlib import closing
 
+from opentelemetry import trace
+
 from messaging import (
     EQUIPMENT_QUEUE,
     REQUESTS_QUEUE,
@@ -14,6 +16,10 @@ from messaging import (
     request_id_field,
     text_field,
 )
+from tracing import run_service
+
+
+TRACER = trace.get_tracer(__name__)
 
 
 def create_table(database):
@@ -83,7 +89,10 @@ def main():
             prepare_publisher(channel, EQUIPMENT_QUEUE)
 
             def register_request(request):
-                save_request(database, request)
+                with TRACER.start_as_current_span(
+                    "save request", attributes={"db.system.name": "sqlite"}
+                ):
+                    save_request(database, request)
                 publish(channel, EQUIPMENT_QUEUE, request)
                 print(f"Заявка {request['request_id']} сохранена, задание на подбор отправлено")
 
@@ -96,4 +105,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run_service("requests", main)

@@ -1,9 +1,10 @@
 import json
-import signal
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind, StatusCode
 from pika.exceptions import AMQPError
 
 from messaging import (
@@ -14,15 +15,23 @@ from messaging import (
     prepare_publisher,
     publish,
 )
+from tracing import TRACE_CONTEXT, run_service
 
 
 MAX_BODY_SIZE = 64 * 1024
+TRACER = trace.get_tracer(__name__)
 
 
 class RequestHandler(BaseHTTPRequestHandler):
     timeout = 10
 
     def send_json(self, status, payload):
+        span = trace.get_current_span()
+        span.set_attribute("http.response.status_code", int(status))
+        if status >= 500:
+            span.set_status(StatusCode.ERROR)
+            span.set_attribute("error.type", str(int(status)))
+
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -31,7 +40,21 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path.partition("?")[0] != "/requests":
+        is_request_route = self.path.partition("?")[0] == "/requests"
+        attributes = {"http.request.method": "POST"}
+        if is_request_route:
+            attributes["http.route"] = "/requests"
+
+        with TRACER.start_as_current_span(
+            "POST /requests" if is_request_route else "POST",
+            context=TRACE_CONTEXT.extract(self.headers),
+            kind=SpanKind.SERVER,
+            attributes=attributes,
+        ):
+            self.handle_post(is_request_route)
+
+    def handle_post(self, is_request_route):
+        if not is_request_route:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Маршрут не найден"})
             return
 
@@ -48,6 +71,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
         request = {"request_id": str(uuid4()), **fields}
+        trace.get_current_span().set_attribute("app.request.id", request["request_id"])
         try:
             # У каждого обработчика своё соединение, поскольку Pika не делит его между потоками
             with connect() as connection:
@@ -63,14 +87,10 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
     with ThreadingHTTPServer(("0.0.0.0", 8080), RequestHandler) as server:
         print("HTTP-шлюз запущен на порту 8080")
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+        server.serve_forever()
 
 
 if __name__ == "__main__":
-    main()
+    run_service("gateway", main)

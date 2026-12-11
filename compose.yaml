@@ -1,4 +1,4 @@
-name: lukin-lab4
+name: lukin-lab5
 
 x-app: &app
   build: .
@@ -7,17 +7,22 @@ x-app: &app
       condition: service_healthy
 
 x-app-environment: &app-environment
-  AMQP_URL: amqp://lab4:lab4-local@rabbitmq:5672/%2F
+  AMQP_URL: amqp://lab5:lab5-local@rabbitmq:5672/%2F
+
+x-tracing-environment: &tracing-environment
+  <<: *app-environment
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+  OTEL_BSP_SCHEDULE_DELAY: "1000"
 
 services:
   rabbitmq:
     image: rabbitmq:4.4.1-management
     hostname: rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: lab4
-      RABBITMQ_DEFAULT_PASS: lab4-local
+      RABBITMQ_DEFAULT_USER: lab5
+      RABBITMQ_DEFAULT_PASS: lab5-local
     ports:
-      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15674}:15672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15675}:15672"
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
@@ -26,16 +31,21 @@ services:
       timeout: 10s
       retries: 12
 
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:${JAEGER_UI_PORT:-16686}:16686"
+
   gateway:
     <<: *app
-    environment: *app-environment
+    environment: *tracing-environment
     ports:
-      - "127.0.0.1:${GATEWAY_PORT:-8082}:8080"
+      - "127.0.0.1:${GATEWAY_PORT:-8083}:8080"
 
   requests:
     <<: *app
     environment:
-      <<: *app-environment
+      <<: *tracing-environment
       REQUESTS_DB: /data/requests.sqlite3
     command: ["python", "requests_service.py"]
     restart: on-failure
@@ -45,7 +55,7 @@ services:
   equipment:
     <<: *app
     environment:
-      <<: *app-environment
+      <<: *tracing-environment
       EQUIPMENT_DB: /data/equipment.sqlite3
     command: ["python", "equipment_service.py"]
     restart: on-failure
@@ -68,8 +78,12 @@ services:
     build:
       context: .
       target: tests
-    environment: *app-environment
+    environment:
+      <<: *app-environment
+      JAEGER_URL: http://jaeger:16686
     depends_on:
+      jaeger:
+        condition: service_started
       gateway:
         condition: service_started
       requests:
